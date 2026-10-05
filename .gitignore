@@ -1,0 +1,15 @@
+# Dataset
+cric_shot_10/
+
+# Training logs
+lightning_logs/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Environment variables
+.venv
