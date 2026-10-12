@@ -68,6 +68,7 @@ cricket-shot-classification/
 │
 └── README.md
 ```
-
+## Contribution
 Our significant contribution till now is creating a whole diverse dataset which contains crickshot10 and cricketshot10k dataset with around 10k videos with 10 shot classes.
 The link of the dataset is mentioned here : https://www.kaggle.com/datasets/lokeshreddy700232/cricketshot-10-10k.
+Our model performed well giving *87.25%* accuracy on the Test Data.
