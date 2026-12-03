@@ -3,7 +3,7 @@ import time
 from pathlib import Path
 
 from google import genai
-from google.genai import types
+from google.genai import errors, types
 from pydantic import TypeAdapter, ValidationError
 
 from app.core.config import Settings, VIDEO_TYPES
@@ -24,9 +24,11 @@ def detect(video: Path, settings: Settings) -> list[Timestamp]:
         raise ValueError("Add GEMINI_API_KEY to backend/.env and restart Crease.")
     with genai.Client(api_key=settings.gemini_key.get_secret_value(),
                       http_options=types.HttpOptions(timeout=300_000)) as client:
+        stage = "video upload"
         remote = None
         try:
             remote = client.files.upload(file=video, config={"mime_type": VIDEO_TYPES[video.suffix.lower()]})
+            stage = "file processing"
             deadline = time.monotonic() + 900
             while remote.state == types.FileState.PROCESSING and time.monotonic() < deadline:
                 time.sleep(2)
@@ -35,6 +37,7 @@ def detect(video: Path, settings: Settings) -> list[Timestamp]:
                 raise ValueError("Gemini could not finish processing this video. Please retry.")
             part = types.Part(file_data=types.FileData(file_uri=remote.uri, mime_type=remote.mime_type),
                               video_metadata=types.VideoMetadata(fps=4))
+            stage = "shot detection"
             reply = client.models.generate_content(
                 model=settings.gemini_model, contents=[part, PROMPT],
                 config=types.GenerateContentConfig(response_mime_type="application/json",
@@ -46,9 +49,19 @@ def detect(video: Path, settings: Settings) -> list[Timestamp]:
                 raise ValueError("Gemini returned unreadable shot timestamps. Please retry.") from exc
         except ValueError:
             raise
+        except errors.APIError as exc:
+            advice = {
+                400: "The provider rejected the request.",
+                401: "Check the configured API key.",
+                403: "Check project permissions for this operation.",
+                404: "The requested model or uploaded file was unavailable.",
+                429: "The project reached a Gemini rate or quota limit. Check project usage before retrying.",
+                503: "Gemini was temporarily unavailable. Try again later.",
+            }.get(exc.code, "Retry or check the Gemini service status.")
+            raise RuntimeError(f"Gemini {stage} failed (HTTP {exc.code}). {advice}") from None
         except Exception as exc:
-            log.warning("Gemini Files or generation request failed (%s)", type(exc).__name__)
-            raise RuntimeError("Gemini could not analyze this video. Check the API key, model access and quota, then retry.") from None
+            log.warning("Gemini %s failed (%s)", stage, type(exc).__name__)
+            raise RuntimeError(f"Gemini {stage} failed ({type(exc).__name__}). Please retry.") from None
         finally:
             if remote and remote.name:
                 try:
@@ -58,13 +71,18 @@ def detect(video: Path, settings: Settings) -> list[Timestamp]:
 
 
 def shot_ranges(shots: list[Timestamp], duration: float, padding: float) -> tuple[list[tuple[float, float]], str | None]:
-    """Clamp padded boundaries and apply the full-video fallback for zero or one detection."""
-    if len(shots) <= 1:
-        note = "No shots detected. Showing the whole video as Shot 1." if not shots else None
-        return [(0.0, duration)], note
-    ordered = sorted(shots, key=lambda shot: shot.start_time)
-    if len({s.shot_number for s in shots}) != len(shots) or len({(s.start_time, s.end_time) for s in shots}) != len(shots):
+    """Skip out-of-bounds detections before padding the remaining clips."""
+    if not shots:
+        return [(0.0, duration)], "No shots detected. Showing the whole video as Shot 1."
+
+    valid = [s for s in shots if 0 <= s.start_time < s.end_time <= duration]
+    if not valid:
+        return [], "All detected shots had timestamps outside the video and were skipped."
+    if len(shots) == 1:
+        return [(0.0, duration)], None
+
+    if len({s.shot_number for s in valid}) != len(valid) or len({(s.start_time, s.end_time) for s in valid}) != len(valid):
         raise ValueError("Gemini returned duplicate shots. Please retry.")
-    if any(s.start_time >= duration for s in shots):
-        raise ValueError("Gemini returned a shot outside the video. Please retry.")
-    return [(max(0.0, s.start_time - padding), min(duration, s.end_time + padding)) for s in ordered], None
+    ordered = sorted(valid, key=lambda shot: shot.start_time)
+    note = "Shots with timestamps outside the video were skipped." if len(valid) < len(shots) else None
+    return [(max(0.0, s.start_time - padding), min(duration, s.end_time + padding)) for s in ordered], note

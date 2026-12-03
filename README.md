@@ -83,7 +83,7 @@ Each model produces a softmax probability vector. For each label the ensemble co
 
 ## Detection, clipping and storage
 
-Gemini receives the uploaded file through its Files API. Crease waits for the file to become active and requests a JSON array of shot numbers and start/end times in seconds. Pydantic validates the reply. The worker orders shots chronologically, applies the configured padding and clamps each range to the source duration. An empty or single-shot response selects the entire video as Shot 1. A provider error produces a failed job with a retry message. [Gemini Files API](https://ai.google.dev/api/files)
+Gemini receives the uploaded file through its Files API. Crease waits for the file to become active and requests a JSON array of shot numbers and start/end times in seconds. Pydantic validates the reply. The worker orders shots chronologically, applies the configured padding and clamps each range to the source duration. The worker skips detections with either timestamp outside the video. If all detections are skipped, the job completes with zero shots. An empty response or a single in-bounds detection still selects the entire video as Shot 1. A provider error produces a failed job with a retry message. [Gemini Files API](https://ai.google.dev/api/files)
 
 FFmpeg exports H.264 video with optional AAC audio, a browser-compatible pixel format and fast-start MP4 layout. MKV inputs get a temporary MP4 copy for Gemini. The service trims result clips from the original. There is no application-level duration cutoff. File size, Gemini context, quota, and provider processing limits still apply.
 

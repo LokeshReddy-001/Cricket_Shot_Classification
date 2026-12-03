@@ -7,8 +7,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 class Timestamp(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False, strict=True)
     shot_number: int = Field(ge=1)
-    start_time: float = Field(ge=0)
-    end_time: float = Field(gt=0)
+    start_time: float
+    end_time: float
 
     @model_validator(mode="after")
     def ordered(self):

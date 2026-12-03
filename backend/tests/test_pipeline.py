@@ -53,7 +53,8 @@ class PipelineTests(unittest.TestCase):
         self.fail("Timed out waiting for analysis")
 
     def test_multi_shot_pipeline(self):
-        events = [Timestamp(shot_number=2, start_time=2.9, end_time=3.9),
+        events = [Timestamp(shot_number=3, start_time=4.0, end_time=5.0),
+                  Timestamp(shot_number=2, start_time=2.9, end_time=3.9),
                   Timestamp(shot_number=1, start_time=0.1, end_time=1.2)]
         with patch.object(gemini_service, "detect", return_value=events):
             job = self.wait(self.submit("video.mp4", self.video.read_bytes()))
@@ -73,6 +74,20 @@ class PipelineTests(unittest.TestCase):
                                                "stream=codec_name", "-of", "json", str(path)])
             self.assertEqual({s["codec_name"] for s in json.loads(streams)["streams"]}, {"aac", "h264"})
         self.assertFalse(list((self.settings.storage / "uploads").glob(job["job_id"] + ".*")))
+
+    def test_out_of_bounds_clips(self):
+        outside = [
+            Timestamp(shot_number=1, start_time=-0.1, end_time=0.5),
+            Timestamp(shot_number=2, start_time=3.8, end_time=4.1),
+        ]
+        valid = Timestamp(shot_number=3, start_time=2.5, end_time=4.0)
+        self.assertEqual(gemini_service.shot_ranges([*outside, valid], 4, 0.5)[0], [(2, 4)])
+        self.assertEqual(gemini_service.shot_ranges(outside[:1], 4, 0.5)[0], [])
+        with patch.object(gemini_service, "detect", return_value=outside):
+            job = self.wait(self.submit("video.mp4", self.video.read_bytes()))
+        self.assertEqual(job["status"], "completed", job["error"])
+        self.assertEqual(job["results"], [])
+        self.assertIn("skipped", job["note"])
 
     def test_fallback_and_failure(self):
         one = Timestamp(shot_number=1, start_time=1.0, end_time=2.0)
