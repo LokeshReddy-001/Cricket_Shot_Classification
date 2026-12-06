@@ -20,7 +20,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         models = load_models(settings)
         service = JobService(settings, models)
         app.state.service = service
-        logging.getLogger(__name__).info("Loaded three Crease models on %s", models.device)
+        logging.getLogger(__name__).info(
+            "Loaded %d Crease model(s) on %s (ensemble_ready=%s, v4_ready=%s)",
+            models.loaded_count,
+            models.device,
+            models.ensemble_ready,
+            models.v4 is not None,
+        )
         try:
             yield
         finally:

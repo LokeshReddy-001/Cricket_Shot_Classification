@@ -36,8 +36,9 @@ class PipelineTests(unittest.TestCase):
         cls.client.__enter__()
         cls.addClassCleanup(cls.client.__exit__, None, None, None)
 
-    def submit(self, name, data):
-        return self.client.post("/api/analyze", files={"video": (name, data, "video/mp4")})
+    def submit(self, name, data, model=None):
+        form = {"model": model} if model is not None else {}
+        return self.client.post("/api/analyze", files={"video": (name, data, "video/mp4")}, data=form)
 
     def wait(self, response):
         self.assertEqual(response.status_code, 202, response.text)
@@ -53,6 +54,8 @@ class PipelineTests(unittest.TestCase):
         self.fail("Timed out waiting for analysis")
 
     def test_multi_shot_pipeline(self):
+        if not self.client.app.state.service.models.ensemble_ready:
+            self.skipTest("Git LFS ensemble checkpoints are not pulled.")
         events = [Timestamp(shot_number=3, start_time=4.0, end_time=5.0),
                   Timestamp(shot_number=2, start_time=2.9, end_time=3.9),
                   Timestamp(shot_number=1, start_time=0.1, end_time=1.2)]
@@ -83,8 +86,9 @@ class PipelineTests(unittest.TestCase):
         valid = Timestamp(shot_number=3, start_time=2.5, end_time=4.0)
         self.assertEqual(gemini_service.shot_ranges([*outside, valid], 4, 0.5)[0], [(2, 4)])
         self.assertEqual(gemini_service.shot_ranges(outside[:1], 4, 0.5)[0], [])
+        model_choice = "ensemble" if self.client.app.state.service.models.ensemble_ready else "v4"
         with patch.object(gemini_service, "detect", return_value=outside):
-            job = self.wait(self.submit("video.mp4", self.video.read_bytes()))
+            job = self.wait(self.submit("video.mp4", self.video.read_bytes(), model=model_choice))
         self.assertEqual(job["status"], "completed", job["error"])
         self.assertEqual(job["results"], [])
         self.assertIn("skipped", job["note"])
@@ -93,28 +97,34 @@ class PipelineTests(unittest.TestCase):
         one = Timestamp(shot_number=1, start_time=1.0, end_time=2.0)
         for data in ([], [one]):
             self.assertEqual(gemini_service.shot_ranges(data, 4, 0.5)[0], [(0, 4)])
+        model_choice = "ensemble" if self.client.app.state.service.models.ensemble_ready else "v4"
         with patch.object(gemini_service, "detect", return_value=[]):
-            job = self.wait(self.submit("video.mp4", self.video.read_bytes()))
+            job = self.wait(self.submit("video.mp4", self.video.read_bytes(), model=model_choice))
         self.assertEqual(job["status"], "completed", job["error"])
         self.assertEqual(len(job["results"]), 1)
         self.assertIn("No shots detected", job["note"])
         with patch.object(gemini_service, "detect", side_effect=RuntimeError("Gemini unavailable")):
-            failed = self.wait(self.submit("video.mp4", self.video.read_bytes()))
+            failed = self.wait(self.submit("video.mp4", self.video.read_bytes(), model=model_choice))
         self.assertEqual(failed["status"], "failed")
         self.assertEqual(failed["error"], "Gemini unavailable")
 
     def test_upload_validation_and_beta(self):
-        self.assertEqual(self.submit("bat.exe", b"x").status_code, 415)
-        self.assertEqual(self.submit("empty.mp4", b"").status_code, 400)
-        self.assertEqual(self.submit("large.mp4", bytes(1048577)).status_code, 413)
-        self.assertEqual(self.wait(self.submit("broken.mp4", b"invalid"))["status"], "failed")
+        model_choice = "ensemble" if self.client.app.state.service.models.ensemble_ready else "v4"
+        self.assertEqual(self.submit("bat.exe", b"x", model=model_choice).status_code, 415)
+        self.assertEqual(self.submit("empty.mp4", b"", model=model_choice).status_code, 400)
+        self.assertEqual(self.submit("large.mp4", bytes(1048577), model=model_choice).status_code, 413)
+        self.assertEqual(self.wait(self.submit("broken.mp4", b"invalid", model=model_choice))["status"], "failed")
         self.assertEqual(self.client.get(f"/api/jobs/{uuid4()}").status_code, 404)
+        if not self.client.app.state.service.models.ensemble_ready:
+            self.skipTest("Git LFS legacy checkpoint is not pulled.")
         result = self.client.post("/api/predict", files={"video": ("clip.mp4", self.video.read_bytes())})
         self.assertEqual(result.status_code, 200, result.text)
         self.assertEqual(result.json()["frames_analyzed"], 20)
         self.assertLessEqual(result.json()["confidence"], 1)
 
     def test_weighted_ensemble_matches_supplied_inference(self):
+        if not self.client.app.state.service.models.ensemble_ready:
+            self.skipTest("Git LFS ensemble checkpoints are not pulled.")
         from app.ml.model_10k import CLASSES, sample_video
         from app.ml.model_10_shared import predict_video
         from app.services.ensemble_service import predict
@@ -150,3 +160,61 @@ class PipelineTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "timestamps"):
                 gemini_service.detect(self.video, settings)
             self.assertEqual(client.files.delete.call_count, 2)
+
+    def test_v4_health_and_multi_shot_pipeline(self):
+        from app.ml.model_v4 import CLASSES as V4_CLASSES
+
+        health = self.client.get("/api/health")
+        self.assertEqual(health.status_code, 200)
+        payload = health.json()
+        self.assertTrue(payload["model_loaded"])
+        self.assertEqual(payload["v4_frames"], 20)
+        self.assertEqual(payload["v4_classes"], V4_CLASSES)
+        models_by_id = {m["id"]: m for m in payload["available_models"]}
+        self.assertTrue(models_by_id["v4"]["ready"])
+
+        events = [
+            Timestamp(shot_number=2, start_time=2.9, end_time=3.9),
+            Timestamp(shot_number=1, start_time=0.1, end_time=1.2),
+        ]
+        with patch.object(gemini_service, "detect", return_value=events):
+            job = self.wait(self.submit("video.mp4", self.video.read_bytes(), model="v4"))
+        self.assertEqual(job["status"], "completed", job["error"])
+        self.assertEqual(job["model"], "v4")
+        self.assertEqual(job["frames"], [20])
+        self.assertEqual([(s["start_time"], s["end_time"]) for s in job["results"]], [(0, 1.7), (2.4, 4)])
+        for shot in job["results"]:
+            picks = shot["top_predictions"]
+            self.assertEqual(len(picks), 3)
+            self.assertTrue(all(p["label"] in V4_CLASSES for p in picks))
+            self.assertEqual(picks, sorted(picks, key=lambda p: p["confidence"], reverse=True))
+
+    def test_v4_cropping_padding_and_fallback(self):
+        from app.ml.model_v4 import CLASSES as V4_CLASSES, expand_and_clamp_box, select_best_box
+
+        self.assertEqual(expand_and_clamp_box((20.0, 10.0, 60.0, 50.0), 160, 90, 0.15), (14, 4, 66, 56))
+        self.assertEqual(expand_and_clamp_box((1.0, 1.0, 159.0, 89.0), 160, 90, 0.15), (0, 0, 160, 90))
+
+        empty_res = MagicMock()
+        empty_res.boxes = []
+        self.assertIsNone(select_best_box(empty_res))
+
+        multi_res = MagicMock()
+        multi_res.boxes = MagicMock()
+        multi_res.boxes.__len__.return_value = 2
+        multi_res.boxes.conf = torch.tensor([0.3, 0.85])
+        multi_res.boxes.xyxy = torch.tensor([[0.0, 0.0, 10.0, 10.0], [30.0, 15.0, 90.0, 75.0]])
+        self.assertEqual(select_best_box(multi_res), (30.0, 15.0, 90.0, 75.0))
+
+        v4 = self.client.app.state.service.models.v4
+        self.assertIsNotNone(v4)
+        fake_results = [empty_res, multi_res] + [empty_res] * (v4.seq_len - 2)
+        with patch.object(v4.detector, "predict", return_value=fake_results) as mock_predict:
+            tensor = v4.preprocess_video(self.video)
+            mock_predict.assert_called_once()
+        self.assertEqual(tuple(tensor.shape), (1, 20, 3, 160, 160))
+
+        report = v4.predict_video(self.video)
+        self.assertIn(report["predicted_shot"], V4_CLASSES)
+        self.assertEqual(len(report["probabilities"]), len(V4_CLASSES))
+        self.assertEqual(len(report["attention_weights"]), 20)

@@ -55,6 +55,11 @@ button { font-family: inherit; }
 .clip-player { max-height: 58vh; object-fit: contain; }
 .shot-thumb { aspect-ratio: 16 / 9; object-fit: cover; border-radius: 5px 5px 0 0; }
 .selected-file { width: 100%; margin-top: 8px; }
+.model-selector-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.model-select { min-width: 0; max-width: 280px; width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 4px; background: var(--white); color: var(--ink); font: 500 12px var(--sans); cursor: pointer; }
+.model-select:focus { border-color: var(--green); }
+.model-select:disabled { opacity: 0.6; cursor: not-allowed; }
+[data-theme="dark"] .model-select { background: var(--recess); border-color: var(--line); color: var(--ink); }
 .privacy-note { max-width: 70%; }
 .analysis-page { padding-top: clamp(32px, 6vw, 65px); }
 .analysis-page > .result-card { max-width: 740px; margin: 0 auto; }

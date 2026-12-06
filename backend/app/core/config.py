@@ -25,6 +25,10 @@ class Settings(BaseModel):
     gemini_key: SecretStr
     gemini_model: str
     checkpoints: tuple[Path, Path, Path]
+    yolo_detector_checkpoint: Path
+    v4_classifier_checkpoint: Path
+    v4_crop_padding: float = Field(ge=0)
+    v4_yolo_conf: float = Field(gt=0, le=1)
     weights: tuple[float, float, float]
     legacy_frames: int = Field(gt=0)
     new_frames: int = Field(gt=0)
@@ -55,9 +59,15 @@ class Settings(BaseModel):
             os.getenv("MODEL_B_CHECKPOINT", "app/ml/Models/Model 10 - 1.ckpt"),
             os.getenv("MODEL_C_CHECKPOINT", "app/ml/Models/Model 10 - 2.ckpt"),
         ]
+        yolo_path = os.getenv("YOLO_DETECTOR_CHECKPOINT", "app/ml/Models/Striker_Bat_Detection_Model.pt")
+        v4_path = os.getenv("V4_CLASSIFIER_CHECKPOINT", "app/ml/Models/v4_classifier_weights.pt")
         return cls(
             gemini_key=os.getenv("GEMINI_API_KEY", ""), gemini_model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
             checkpoints=tuple((BACKEND / path).resolve() for path in paths),
+            yolo_detector_checkpoint=(BACKEND / yolo_path).resolve(),
+            v4_classifier_checkpoint=(BACKEND / v4_path).resolve(),
+            v4_crop_padding=os.getenv("V4_CROP_PADDING", "0.15"),
+            v4_yolo_conf=os.getenv("V4_YOLO_CONF", "0.25"),
             weights=items("ENSEMBLE_WEIGHTS", "1,1,1"),
             legacy_frames=os.getenv("LEGACY_FRAMES", "20"), new_frames=os.getenv("NEW_FRAMES", "30"),
             padding=os.getenv("SHOT_PADDING_SECONDS", "0.5"), max_upload_mb=os.getenv("MAX_UPLOAD_MB", "250"),

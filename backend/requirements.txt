@@ -6,6 +6,7 @@ Pillow>=10,<13
 numpy>=1.26,<3
 torch>=2.2
 torchvision>=0.17
+ultralytics>=8.0
 google-genai>=1.30,<3
 python-dotenv>=1,<2
 requests>=2.32,<3

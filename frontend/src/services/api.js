@@ -19,8 +19,9 @@ async function request(path, options) {
 
 export const getHealth = (signal) => request("/api/health", { signal });
 export const getJob = (id, signal) => request("/api/jobs/" + encodeURIComponent(id), { signal });
-export function analyze(file) {
+export function analyze(file, model = "ensemble") {
   const body = new FormData();
   body.append("video", file);
+  body.append("model", model);
   return request("/api/analyze", { method: "POST", body });
 }

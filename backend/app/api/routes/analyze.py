@@ -2,11 +2,11 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import torch
-from fastapi import APIRouter, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 
 from app.core.config import Settings
 from app.ml.model_10k import CLASSES, sample_video
-from app.schemas.jobs import Accepted, Job
+from app.schemas.jobs import Accepted, Job, ModelChoice
 
 router = APIRouter()
 
@@ -36,9 +36,17 @@ def persist_upload(video: UploadFile, job_id: UUID, settings: Settings) -> Path:
 
 
 @router.post("/analyze", status_code=202, response_model=Accepted)
-def analyze(request: Request, video: UploadFile = File(...)) -> Accepted:
+def analyze(
+    request: Request,
+    video: UploadFile = File(...),
+    model: ModelChoice = Form("ensemble"),
+) -> Accepted:
     service = request.app.state.service
-    job = Job(job_id=uuid4())
+    if model == "v4" and service.models.v4 is None:
+        raise HTTPException(503, "v4 model weights are not loaded.")
+    if model == "ensemble" and not service.models.ensemble_ready:
+        raise HTTPException(503, "Ensemble checkpoints are not loaded (run 'git lfs pull' to download them).")
+    job = Job(job_id=uuid4(), model=model)
     path = persist_upload(video, job.job_id, service.settings)
     try:
         service.submit(job, path)
@@ -52,6 +60,8 @@ def analyze(request: Request, video: UploadFile = File(...)) -> Accepted:
 def beta_predict(request: Request, video: UploadFile = File(...)) -> dict:
     """Preserve the original single-shot endpoint and its fractional confidence scale."""
     service = request.app.state.service
+    if service.models.legacy is None:
+        raise HTTPException(503, "Legacy checkpoint is not loaded (run 'git lfs pull' to download it).")
     path = persist_upload(video, uuid4(), service.settings)
 
     @torch.inference_mode()

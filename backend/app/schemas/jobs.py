@@ -3,6 +3,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+ModelChoice = Literal["ensemble", "v4"]
+
 
 class Timestamp(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False, strict=True)
@@ -36,6 +38,7 @@ class Accepted(BaseModel):
 
 class Job(Accepted):
     status: Literal["uploading", "detecting_shots", "clipping", "predicting", "completed", "failed"] = "uploading"
+    model: ModelChoice = "ensemble"
     progress: int = Field(default=0, ge=0, le=100)
     frames: list[int] = Field(default_factory=list)
     results: list[Shot] = Field(default_factory=list)

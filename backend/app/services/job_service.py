@@ -90,11 +90,18 @@ class JobService:
             stage("predicting", 50)
             shots = []
             for index, (clip, (start, end)) in enumerate(zip(clips, ranges), 1):
-                predictions = ensemble_service.predict(clip, self.models, settings)
+                if job.model == "v4":
+                    if self.models.v4 is None:
+                        raise RuntimeError("v4 model weights are not loaded.")
+                    predictions = self.models.v4.predict(clip)
+                else:
+                    if not self.models.ensemble_ready:
+                        raise RuntimeError("Ensemble checkpoints are not loaded (run 'git lfs pull' to download them).")
+                    predictions = ensemble_service.predict(clip, self.models, settings)
                 shots.append(Shot(shot_id=index, start_time=start, end_time=end,
                                   clip_url=f"/api/clips/{job.job_id}/{clip.name}", top_predictions=predictions))
                 stage("predicting", 50 + 49 * index // len(clips))
-            job.frames = [settings.legacy_frames, settings.new_frames, settings.new_frames]
+            job.frames = [self.models.v4.seq_len] if job.model == "v4" else [settings.legacy_frames, settings.new_frames, settings.new_frames]
             job.results = shots
             stage("completed", 100)
         except Exception as exc:
