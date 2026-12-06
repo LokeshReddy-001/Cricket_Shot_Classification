@@ -11,14 +11,14 @@ flowchart TD
     W -->|Send video| G[Gemini shot detection]
     G -->|Return time ranges| W
     W --> F[FFmpeg exports one MP4 per shot]
-    F --> E[Three local PyTorch classifiers]
+    F --> E[Four local PyTorch classifiers]
     E -->|Rank shot labels| S[Local clip files and JSON job records]
     F -->|Save clips| S
     UI -->|Poll status and request clips| API
     API -->|Read job records and serve clips| S
 ```
 
-Gemini locates strokes in the full video. The local classifiers label each exported clip. Each classifier uses EfficientNet-B0 to extract frame features, channel attention to weight those features, a bidirectional GRU to capture motion across frames, and temporal attention to pool the sequence. The ensemble averages the three models’ class probabilities and returns the highest three.
+Gemini locates strokes in the full video. The local classifiers label each exported clip. Each classifier uses EfficientNet-B0 to extract frame features, channel attention to weight those features, a bidirectional GRU to capture motion across frames, and temporal attention to pool the sequence. The ensemble averages the four models’ class probabilities and returns the highest three.
 
 ## Fresh installation
 
@@ -74,12 +74,13 @@ The explicit CPU wheel pair is the one verified on this machine. For a CUDA inst
 | A | `backend/app/ml/Models/Model 10k.ckpt` | 20 |
 | B | `backend/app/ml/Models/Model 10 - 1.ckpt` | 30 |
 | C | `backend/app/ml/Models/Model 10 - 2.ckpt` | 30 |
+| D | `backend/app/ml/Models/v4_classifier_weights.pt` | 20 |
 
 The three renamed files retain the original PyTorch checkpoint contents. The checkpoint hyperparameters confirm 10 outputs and frame counts of 20, 30 and 30. The class order comes from the legacy and shared inference scripts. The checkpoints do not embed individual label names.
 
 The canonical order is `cover, defense, flick, hook, late_cut, lofted, pull, square_cut, straight, sweep`. The two scripts agree at every index. Startup checks the sets and aligns indices by name. Each model is loaded once per server process in evaluation mode. Model A uses the beta's sequential decoder, uniform indices, PIL bilinear resize and ImageNet normalization. B and C share one tensor produced by the supplied 30-frame sampler and transforms. The legacy sampler needs at least 20 readable frames at its default setting. Short or damaged clips surface a retryable error.
 
-Each model produces a softmax probability vector. For each label the ensemble computes `(wA·pA + wB·pB + wC·pC) / (wA + wB + wC)`. Results contain the highest three scores as percentages from 0 to 100. Their sum can be below 100 because seven classes are omitted.
+Each model produces a softmax probability vector. For each label the ensemble computes `(wA·pA + wB·pB + wC·pC + wD·pD) / (wA + wB + wC + wD)`. Results contain the highest three scores as percentages from 0 to 100. Their sum can be below 100 because seven classes are omitted.
 
 ## Detection, clipping and storage
 
