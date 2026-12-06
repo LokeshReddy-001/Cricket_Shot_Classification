@@ -1,0 +1,13 @@
+fastapi>=0.110,<1
+uvicorn[standard]>=0.27,<1
+python-multipart>=0.0.9,<1
+opencv-python-headless>=4.9,<5
+Pillow>=10,<13
+numpy>=1.26,<3
+torch>=2.2
+torchvision>=0.17
+ultralytics>=8.0
+google-genai>=1.30,<3
+python-dotenv>=1,<2
+requests>=2.32,<3
+pydantic>=2.9,<3
